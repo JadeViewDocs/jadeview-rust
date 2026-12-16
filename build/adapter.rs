@@ -3,8 +3,8 @@ use std::io::{Error, ErrorKind, Result};
 const ORIGINAL: &[u8] = b"rust_eh_personality";
 const ISOLATED: &[u8] = b"jade_eh_personality";
 
-/// Rust staticlib includes its own std. Give its MSVC personality symbol a
-/// private name so it cannot conflict with the Rust host's std at link time.
+/// The Rust staticlib embeds std. Isolate the small set of std symbols shared
+/// with the host on MSVC, including when both use the same Rust toolchain.
 /// Keep the archive's raw file and every member offset unchanged.
 pub fn isolate_personality(bytes: &mut [u8]) -> Result<()> {
     if !bytes.starts_with(b"!<arch>\n") {
@@ -83,10 +83,7 @@ fn rewrite_sorted_index(member: &mut [u8], index_start: usize, count: usize) -> 
     let (header, strings) = member
         .split_at_mut_checked(string_start)
         .ok_or_else(|| invalid("truncated sorted linker index"))?;
-    if !strings
-        .windows(ORIGINAL.len() + 1)
-        .any(|name| name.ends_with(&[0]) && &name[..ORIGINAL.len()] == ORIGINAL)
-    {
+    if !strings.split(|byte| *byte == 0).take(count).any(needs_rewrite) {
         return Ok(());
     }
     let indices = header
@@ -152,12 +149,28 @@ fn table_end(start: usize, count: usize, stride: usize) -> Result<usize> {
         .ok_or_else(|| invalid("COFF table offset overflow"))
 }
 
+fn panic_sentinel(name: &[u8]) -> bool {
+    // Match std::panicking::EMPTY_PANIC, allowing the compiler's crate hash
+    // and the optional x86 COFF underscore, but not similarly named symbols.
+    let name = name.strip_prefix(b"__RN").map_or(name, |_| &name[1..]);
+    name.strip_prefix(b"_RNvNtCs")
+        .and_then(|name| name.strip_suffix(b"_3std9panicking11EMPTY_PANIC"))
+        .is_some_and(|hash| !hash.is_empty() && hash.iter().all(u8::is_ascii_alphanumeric))
+}
+
+fn needs_rewrite(name: &[u8]) -> bool {
+    name == ORIGINAL || name.strip_prefix(b"_") == Some(ORIGINAL) || panic_sentinel(name)
+}
+
 fn rewrite_names(bytes: &mut [u8]) {
     for name in bytes.split_mut(|byte| *byte == 0) {
         if name == ORIGINAL {
             name.copy_from_slice(ISOLATED);
         } else if name.strip_prefix(b"_") == Some(ORIGINAL) {
             name[1..].copy_from_slice(ISOLATED);
+        } else if panic_sentinel(name) {
+            let start = name.len() - b"EMPTY_PANIC".len();
+            name[start..].copy_from_slice(b"JADEV_PANIC");
         }
     }
 }
@@ -190,5 +203,17 @@ mod tests {
             &names,
             b"jade_eh_personality\0_jade_eh_personality\0not_rust_eh_personality\0"
         );
+    }
+
+    #[test]
+    fn isolates_std_panic_sentinel_without_touching_other_crates() {
+        let mut names = *b"_RNvNtCse32JJ5O6R1_3std9panicking11EMPTY_PANIC\0__RNvNtCs2a_3std9panicking11EMPTY_PANIC\0_RNvNtCs2a_5other9panicking11EMPTY_PANIC\0";
+        assert!(names.split(|byte| *byte == 0).any(needs_rewrite));
+        rewrite_names(&mut names);
+        assert_eq!(
+            &names,
+            b"_RNvNtCse32JJ5O6R1_3std9panicking11JADEV_PANIC\0__RNvNtCs2a_3std9panicking11JADEV_PANIC\0_RNvNtCs2a_5other9panicking11EMPTY_PANIC\0"
+        );
+        assert!(!names.split(|byte| *byte == 0).any(needs_rewrite));
     }
 }

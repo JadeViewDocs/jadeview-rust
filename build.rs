@@ -100,7 +100,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let artifact = artifact::resolve(target)?;
     let receipt = out.join("jadeview-link.sha256");
     let library = out.join("JadeViewRust.lib");
-    let adapter_id = format!("msvc-personality-v1:{}", artifact.sha256);
+    let adapter_id = format!("msvc-std-v2:{}", artifact.sha256);
     if !library.is_file() || fs::read_to_string(&receipt).as_deref().ok() != Some(&adapter_id) {
         let mut bytes = fs::read(&artifact.path)?;
         adapter::isolate_personality(&mut bytes)?;
