@@ -1,0 +1,45 @@
+[package]
+name = "jadeview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Rust SDK for building Windows desktop apps with JadeView and WebView2"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/JadeViewDocs/jadeview-rust"
+homepage = "https://jade.run/"
+documentation = "https://docs.rs/jadeview"
+keywords = ["jadeview", "webview2", "windows", "desktop", "gui"]
+categories = ["gui", "os::windows-apis"]
+include = ["Cargo.toml", "Cargo.lock", "LICENSE", "README.md", "build.rs", "build/**", "src/**", "tests/**"]
+links = "jadeview"
+
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+targets = []
+
+[dependencies]
+dirs = "6"
+serde_json = "1"
+thiserror = "2"
+url = "2"
+
+[build-dependencies]
+cc = "1"
+dirs = "6"
+fs2 = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+ureq = { version = "2.12", features = ["json"] }
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+dirs = "6"
+fs2 = "0.4"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tempfile = "3"
+ureq = { version = "2.12", features = ["json"] }
+zip = { version = "2.4", default-features = false, features = ["deflate"] }

@@ -1,0 +1,19 @@
+name: Windows SDK checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --target x86_64-pc-windows-msvc
+      - run: cargo package --locked --target x86_64-pc-windows-msvc

@@ -1,0 +1,48 @@
+name: Publish to crates.io
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crates-io-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Match tag to Cargo version
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $package = $metadata.packages | Where-Object name -eq 'jadeview'
+          if ($env:GITHUB_REF_NAME -cne "v$($package.version)") {
+            throw "Expected tag v$($package.version), got $env:GITHUB_REF_NAME"
+          }
+      - run: cargo test --locked --target x86_64-pc-windows-msvc
+      - run: cargo publish --dry-run --locked --target x86_64-pc-windows-msvc
+
+  publish:
+    needs: verify
+    runs-on: windows-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: crates
+      - run: cargo publish --locked --target x86_64-pc-windows-msvc
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
