@@ -117,10 +117,3 @@ SDK 对应 [JadeView v3.3.2](https://github.com/JadeViewDocs/JadeView/releases/t
 | JADEVIEW_GITHUB_TOKEN | 可选 GitHub API 令牌，只用于请求发行元数据 |
 
 JadeView 静态库的分发条款以官方发行仓库为准。
-
-## 维护者发行流程
-
-1. 在 Windows MSVC 上执行 `cargo publish --dry-run --locked --target x86_64-pc-windows-msvc`。
-2. 从维护者自己的 crates.io 账号完成首次发行：`cargo publish --locked --target x86_64-pc-windows-msvc`。首次发行需要账号授权。
-3. 在 [jadeview 的管理页面](https://crates.io/crates/jadeview/settings)添加 [Trusted Publisher](https://crates.io/docs/trusted-publishing)：仓库所有者填 `JadeViewDocs`，仓库填 `jadeview-rust`，工作流填 `publish.yml`，Environment 填 `crates-io`。
-4. 后续更新 Cargo.toml 和 Cargo.lock，推送与 SDK 版本一致的标签（例如 `v0.1.1`）。GitHub Actions 会检查标签、运行 Windows 测试，再使用短时凭据发包。不需要把 crates.io 长期令牌保存在 GitHub。

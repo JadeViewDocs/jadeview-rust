@@ -66,12 +66,6 @@ The SDK targets [JadeView 3.3.2](https://github.com/JadeViewDocs/JadeView/releas
 
 `cargo jadeview doctor` shows the linked runtime version. `cargo jadeview update` checks for a new runtime build and rebuilds the current app.
 
-## Maintaining the SDK
-
-Run `cargo test --locked` on Windows and `cargo publish --dry-run --locked --target x86_64-pc-windows-msvc` before a release. The first crates.io publication requires an authorized maintainer. Then configure [Trusted Publishing](https://crates.io/docs/trusted-publishing) for owner `JadeViewDocs`, repository `jadeview-rust`, workflow `publish.yml`, environment `crates-io`.
-
-For later releases, update the Cargo version and lockfile, then push the matching tag (for example, `v0.1.1`). The workflow tests and packages the SDK before publishing with a short-lived credential.
-
 ## License
 
 The Rust SDK is MIT-licensed. The JadeView native library is distributed under the terms of its official release.
