@@ -21,6 +21,18 @@ use std::{
 };
 use url::Url;
 
+#[path = "app/attachment.rs"]
+mod attachment;
+#[path = "app/geometry.rs"]
+mod geometry;
+#[path = "app/request.rs"]
+mod request;
+
+pub use geometry::{LogicalBounds, PhysicalBounds, WebViewBounds};
+pub use request::Request;
+use geometry::BoundsInput;
+use request::request;
+
 type Handler = Box<dyn Fn(WebView, Value) -> Result<Value> + Send + Sync>;
 type ReadyHandler = Box<dyn Fn() -> Result<()> + Send + Sync>;
 
@@ -46,7 +58,8 @@ pub(crate) struct Session {
     runtime: Runtime,
     frontend: RwLock<Option<Url>>,
     active: AtomicBool,
-    owned: Mutex<HashMap<u32, Url>>,
+    // A native-only window may belong to this app without an IPC origin.
+    owned: Mutex<HashMap<u32, Option<Url>>>,
     trusted_views: Mutex<HashSet<u32>>,
     permission: Mutex<Option<Box<dyn Fn(u32, &str) -> i32 + Send + Sync>>>,
     #[cfg(target_os = "linux")]
@@ -76,7 +89,7 @@ impl Session {
         }
         let origin = lock(&self.owned)
             .get(&window_id)
-            .cloned()
+            .and_then(Clone::clone)
             .ok_or_else(|| Error::message("IPC source is outside this application"))?;
         let current =
             Url::parse(&view.get_url()?).map_err(|error| Error::message(error.to_string()))?;
@@ -223,6 +236,7 @@ fn dispatch_channel(index: usize, source: u32, data: *const c_char) -> *mut c_ch
         let view = WebView {
             id: source,
             session: session.clone(),
+            standalone: false,
         };
         session.trusted(&view)?;
         let channels = lock(&session.channels);
@@ -279,7 +293,7 @@ extern "system" fn on_permission(view: u32, request: *const c_char) -> i32 {
         .into()
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Theme {
     #[default]
     System,
@@ -1021,6 +1035,16 @@ impl JadeUIApp {
             .is_some_and(|session| session.active.load(Ordering::Acquire))
     }
 
+    /// Get the context of this initialized application.
+    pub fn context(&self) -> Result<Context> {
+        let session = self
+            .session
+            .as_ref()
+            .ok_or_else(|| Error::message("The application is not initialized"))?;
+        session.usable()?;
+        Ok(Context(session.clone()))
+    }
+
     pub fn frontend_url(&self, page: &str) -> Result<String> {
         self.session
             .as_ref()
@@ -1149,13 +1173,16 @@ impl Context {
         self.create(window, true)
     }
 
-    /// Create a native window without a WebView. Attach one later with
-    /// [`WindowHandle::attach_webview`].
+    /// Create a native window without a WebView.
     pub(crate) fn open_empty(&self, window: WindowConfig) -> Result<WindowHandle> {
         self.create(window, false)
     }
 
-    /// Create a standalone WebView for use as a layout pane.
+    /// Create a logical WebView without allocating the native view yet.
+    ///
+    /// Keep this handle and pass it to [`WindowHandle::attach_webview`]
+    /// to mount it. Cloning or dropping a handle does not destroy the native
+    /// object; use [`WebView::destroy`] to discard an unused stand-alone view.
     pub fn create_webview(
         &self,
         url: impl AsRef<str>,
@@ -1172,6 +1199,7 @@ impl Context {
         Ok(WebView {
             id,
             session: self.0.clone(),
+            standalone: true,
         })
     }
 
@@ -1237,7 +1265,6 @@ impl Context {
         options.titlebar_refresh = i32::from(refresh);
         options.titlebar_icon = i32::from(icon);
 
-        let settings = webview_settings(native, &window.settings)?;
         let splash = window
             .splash
             .as_ref()
@@ -1253,7 +1280,8 @@ impl Context {
             }),
             corner_radius: window.corner_radius,
         };
-        let origin = if with_webview {
+        let (id, origin) = if with_webview {
+            let settings = webview_settings(native, &window.settings)?;
             let source = match window.source {
                 WindowSource::Remote(url) => url,
                 WindowSource::Local(page) => self.frontend_url(&page)?,
@@ -1273,24 +1301,23 @@ impl Context {
             if id == 0 {
                 return Err(native.error("create_webview_window"));
             }
-            (id, parsed)
+            (id, Some(parsed))
         } else {
-            let id = unsafe { (native.create_window)(0, &options, &features) };
-            if id == 0 {
-                return Err(native.error("create_window"));
-            }
             let origin = self
                 .0
                 .frontend
                 .read()
                 .unwrap_or_else(|error| error.into_inner())
-                .clone()
-                .ok_or_else(|| Error::message("No local frontend is configured"))?;
+                .clone();
+            let id = unsafe { (native.create_window)(0, &options, &features) };
+            if id == 0 {
+                return Err(native.error("create_window"));
+            }
             (id, origin)
         };
-        lock(&self.0.owned).insert(origin.0, origin.1);
+        lock(&self.0.owned).insert(id, origin);
         Ok(WindowHandle {
-            id: origin.0,
+            id,
             session: self.0.clone(),
         })
     }
@@ -1300,6 +1327,7 @@ impl Context {
         WebView {
             id,
             session: self.0.clone(),
+            standalone: false,
         }
     }
 
@@ -1507,6 +1535,13 @@ pub struct ObjectState {
     pub error_code: i32,
 }
 
+impl ObjectState {
+    /// The associated native window or view is ready for operations.
+    pub fn is_ready(&self) -> bool {
+        self.state == 4
+    }
+}
+
 impl From<ffi::ObjectState> for ObjectState {
     fn from(state: ffi::ObjectState) -> Self {
         Self {
@@ -1542,6 +1577,7 @@ impl WindowHandle {
         Ok(WebView {
             id,
             session: self.session.clone(),
+            standalone: false,
         })
     }
 
@@ -1600,12 +1636,18 @@ impl WindowHandle {
             .map(|id| WebView {
                 id,
                 session: self.session.clone(),
+                standalone: false,
             })
             .collect())
     }
 
-    /// Attach a WebView to a window created with [`Window::with_webview`] set to false.
-    pub fn attach_webview(
+    /// Create and mount a new WebView in one call.
+    ///
+    /// Accepts the same bounds as [`Self::attach_webview`]; `None` uses the
+    /// native default layout. The handle is returned as soon as creation is
+    /// accepted. Use [`WebView::wait_ready`] or a creation event before
+    /// performing operations that require the native view.
+    pub fn add_webview(
         &self,
         url: &str,
         settings: &WebViewSettings,
@@ -1614,71 +1656,33 @@ impl WindowHandle {
         let native = self.session.usable()?;
         let url = CString::new(url)?;
         let settings = webview_settings(native, settings)?;
-        let bound_strings = bounds.map(|bounds| bounds.map(CString::new));
-        let bound_strings = match bound_strings {
-            Some(bounds) => Some(bounds.map(|value| value.map_err(Error::from)).into_iter().collect::<Result<Vec<_>>>()?),
-            None => None,
-        };
-        let bounds = bound_strings.as_ref().map(|values| ffi::WebViewBounds {
-            x: values[0].as_ptr(),
-            y: values[1].as_ptr(),
-            width: values[2].as_ptr(),
-            height: values[3].as_ptr(),
-        });
+        let bounds = bounds.map(BoundsInput::new).transpose()?;
+        let raw = bounds.as_ref().map(BoundsInput::as_native);
         let id = unsafe {
             (native.add_webview)(
                 self.id,
                 url.as_ptr(),
                 &settings.value,
-                bounds.as_ref().map_or(null(), |bounds| bounds),
+                raw.as_ref().map_or(null(), |b| b),
             )
         };
         if id == 0 {
             return Err(native.error("add_webview"));
         }
-        native.ok(
-            unsafe { (native.set_default_webview)(self.id, id) },
-            "set_default_webview",
-        )?;
         lock(&self.session.trusted_views).insert(id);
         Ok(WebView {
             id,
             session: self.session.clone(),
-        })
-    }
-
-    /// Attach an additional WebView (layout pane) without making it the default.
-    pub fn add_webview(
-        &self,
-        url: &str,
-        settings: &WebViewSettings,
-        bounds: [&str; 4],
-    ) -> Result<WebView> {
-        let native = self.session.usable()?;
-        let url = CString::new(url)?;
-        let settings = webview_settings(native, settings)?;
-        let values = bounds.map(CString::new);
-        let values = values
-            .into_iter()
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let bounds = ffi::WebViewBounds {
-            x: values[0].as_ptr(),
-            y: values[1].as_ptr(),
-            width: values[2].as_ptr(),
-            height: values[3].as_ptr(),
-        };
-        let id = unsafe { (native.add_webview)(self.id, url.as_ptr(), &settings.value, &bounds) };
-        if id == 0 {
-            return Err(native.error("add_webview"));
-        }
-        lock(&self.session.trusted_views).insert(id);
-        Ok(WebView {
-            id,
-            session: self.session.clone(),
+            standalone: false,
         })
     }
 
     pub fn set_default_webview(&self, view: &WebView) -> Result<()> {
+        if !Arc::ptr_eq(&self.session, &view.session) {
+            return Err(Error::message(
+                "The window and WebView belong to different applications",
+            ));
+        }
         let native = self.session.usable()?;
         native.ok(
             unsafe { (native.set_default_webview)(self.id, view.id) },
@@ -1796,76 +1800,7 @@ impl WindowHandle {
 pub struct WebView {
     id: u32,
     session: Arc<Session>,
-}
-
-/// An asynchronous native request. Call [`Request::wait`] to read its result.
-pub struct Request {
-    id: u64,
-    session: Arc<Session>,
-}
-
-impl Request {
-    pub fn id(&self) -> u64 {
-        self.id
-    }
-
-    /// Wait for the request to finish and return its JSON result.
-    pub fn wait(&self) -> Result<Value> {
-        let native = self.session.usable()?;
-        let deadline = std::time::Instant::now() + Duration::from_secs(35);
-        loop {
-            let mut result = ffi::RequestResult {
-                state: 0,
-                error_code: 0,
-                object_id: 0,
-                message: null_mut(),
-            };
-            if unsafe { (native.get_request_result)(self.id, &mut result) } != 0 {
-                unsafe { (native.release_request)(self.id) };
-                return Err(native.error("get_request_result"));
-            }
-            let message = if result.message.is_null() {
-                String::new()
-            } else {
-                unsafe { CStr::from_ptr(result.message) }
-                    .to_string_lossy()
-                    .into_owned()
-            };
-            unsafe { (native.free_request_result)(&mut result) };
-            match result.state {
-                3 => {
-                    unsafe { (native.release_request)(self.id) };
-                    return Ok(serde_json::from_str(&message)
-                        .unwrap_or_else(|_| Value::String(message)));
-                }
-                4 | 5 => {
-                    unsafe { (native.release_request)(self.id) };
-                    return Err(Error::message(if message.is_empty() {
-                        "WebView request failed".to_owned()
-                    } else {
-                        message
-                    }));
-                }
-                _ if std::time::Instant::now() >= deadline => {
-                    unsafe { (native.release_request)(self.id) };
-                    return Err(Error::message("Timed out waiting for WebView request"));
-                }
-                _ => std::thread::sleep(Duration::from_millis(10)),
-            }
-        }
-    }
-}
-
-fn request(session: &Arc<Session>, id: u64, operation: &'static str) -> Result<Request> {
-    if id == 0 {
-        return Err(session
-            .usable()
-            .map_or_else(|error| error, |native| native.error(operation)));
-    }
-    Ok(Request {
-        id,
-        session: session.clone(),
-    })
+    standalone: bool,
 }
 
 impl WebView {
@@ -1873,6 +1808,7 @@ impl WebView {
         Ok(Self {
             id,
             session: global_session()?,
+            standalone: false,
         })
     }
 
@@ -1977,17 +1913,8 @@ impl WebView {
 
     pub fn set_bounds(&self, bounds: [&str; 4]) -> Result<Request> {
         let native = self.session.usable()?;
-        let values = bounds.map(CString::new);
-        let values = values
-            .into_iter()
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let bounds = ffi::WebViewBounds {
-            x: values[0].as_ptr(),
-            y: values[1].as_ptr(),
-            width: values[2].as_ptr(),
-            height: values[3].as_ptr(),
-        };
-        let id = unsafe { (native.set_webview_bounds)(self.id, &bounds) };
+        let bounds = BoundsInput::new(bounds)?;
+        let id = unsafe { (native.set_webview_bounds)(self.id, &bounds.as_native()) };
         request(&self.session, id, "set_webview_bounds")
     }
 
@@ -2619,17 +2546,7 @@ impl Window {
         settings: &WebViewSettings,
         bounds: Option<[&str; 4]>,
     ) -> Result<WebView> {
-        self.handle()?
-            .add_webview(url, settings, bounds.unwrap_or(["0", "0", "100%", "100%"]))
-    }
-
-    pub fn attach_webview(
-        &self,
-        url: &str,
-        settings: &WebViewSettings,
-        bounds: Option<[&str; 4]>,
-    ) -> Result<WebView> {
-        self.handle()?.attach_webview(url, settings, bounds)
+        self.handle()?.add_webview(url, settings, bounds)
     }
 
     pub fn set_default_webview(&self, view: &WebView) -> Result<&Self> {

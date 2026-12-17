@@ -17,7 +17,7 @@ fn main() -> jadeview::Result<()> {
 
 You'll need Rust 1.85 or later, MSVC Build Tools, and the Windows SDK. The app needs the WebView2 Runtime at launch. The SDK supports Windows MSVC on x64, x86, and ARM64.
 
-After the first crates.io release, install the optional scaffold command:
+To install the optional scaffold command:
 
 ```powershell
 cargo install jadeview --locked --config 'build.rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/MANIFEST:EMBED"]'
@@ -30,7 +30,7 @@ For an existing project, add the SDK:
 
 ```toml
 [dependencies]
-jadeview = "0.1.0"
+jadeview = "0.2"
 ```
 
 Set the static MSVC runtime in the app's `.cargo/config.toml`. The scaffold adds this for you:
@@ -50,6 +50,66 @@ rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/MANIFEST:EMBED
 | Show menus and notifications, manage the tray, or access storage and clipboard | `Menu`, `Notification`, `Tray`, `Storage`, `Clipboard`, `System` |
 
 Use trusted pages you control when enabling app IPC.
+
+## Add and attach views
+
+Use `window.add_webview(url, &settings, bounds)` to create a view in one
+step. When you need its handle before mounting it, call
+`app.context()?.create_webview(url, &settings)` and use
+`window.attach_webview(&view, bounds)`. `None` uses the default layout;
+explicit bounds are `[x, y, width, height]` expressions.
+
+```rust
+use jadeview::{Error, JadeUIApp, WebViewSettings, Window};
+use std::time::Duration;
+
+fn main() -> jadeview::Result<()> {
+    let app = JadeUIApp::new("view-layout").initialize()?;
+    let context = app.context()?;
+    let window = Window::new("Two views").with_webview(false).show()?;
+    let timeout = Duration::from_secs(10);
+    if !window.wait_ready(timeout)?.is_ready() {
+        return Err(Error::message("The window failed to open"));
+    }
+
+    let settings = WebViewSettings::default();
+    let left = window.add_webview(
+        "about:blank", &settings, Some(["0", "0", "50%", "100%"]),
+    )?;
+    if !left.wait_ready(timeout)?.is_ready() {
+        return Err(Error::message("The left view could not be created"));
+    }
+    window.set_default_webview(&left)?;
+
+    let right = context.create_webview("about:blank", &settings)?;
+    window.attach_webview(&right, Some(["50%", "0", "50%", "100%"]))?
+        .wait()?;
+    println!("{:?}", right.bounds()?.physical);
+    app.run()
+}
+```
+
+To run an example with both calls, use `cargo run --example webview_layout`.
+The same detached handle is used after a successful mount; it is not replaced
+with a new view. Closing the window destroys its attached views. To discard
+a view you never mount, call `view.destroy()`. If mounting fails, check its
+state before retrying: retry an unmounted configured view, or create a new
+one if it failed or was destroyed. Wait from application or worker code,
+not from a native UI callback. Mounting success does not mean the page has
+finished loading.
+
+**Migrating from 0.1.x:** replace `attach_webview(url, &settings, bounds)`
+with `add_webview(url, &settings, bounds)`. If that call used to select the
+default view, now explicitly call `set_default_webview(&view)` after the
+view is ready. On a `WindowHandle`, wrap an explicit bounds array in
+`Some([...])`. A bare window can open without a bundled frontend; that does
+not grant external pages IPC access.
+
+Read `window.bounds()` in physical pixels and use
+`window.is_visible()`, `is_focused()`, `is_minimized()`,
+`is_maximized()`, `is_fullscreen()` and `effective_theme()`
+for current window state. `view.bounds()` reports applied CSS-like
+expressions, logical coordinates and physical coordinates.
 
 ## Native library and build revisions
 
