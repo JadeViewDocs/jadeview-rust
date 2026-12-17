@@ -1,6 +1,6 @@
 [package]
 name = "jadeview"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Rust SDK for building Windows desktop apps with JadeView and WebView2"
@@ -11,8 +11,12 @@ homepage = "https://jade.run/"
 documentation = "https://docs.rs/jadeview"
 keywords = ["jadeview", "webview2", "windows", "desktop", "gui"]
 categories = ["gui", "os::windows-apis"]
-include = ["Cargo.toml", "Cargo.lock", "LICENSE", "README.md", "README.zh-CN.md", "build.rs", "build/**", "src/**", "tests/**"]
+include = ["Cargo.toml", "Cargo.lock", "LICENSE", "README.md", "README.zh-CN.md", "CHANGELOG.md", "build.rs", "build/**", "examples/**", "src/**", "tests/**"]
 links = "jadeview"
+
+[[example]]
+name = "webview_layout"
+test = true
 
 [package.metadata.docs.rs]
 default-target = "x86_64-pc-windows-msvc"

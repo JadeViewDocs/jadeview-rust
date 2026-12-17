@@ -153,11 +153,38 @@ pub(crate) struct NotificationParams {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct WebViewBounds {
     pub x: *const c_char,
     pub y: *const c_char,
     pub width: *const c_char,
     pub height: *const c_char,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct LogicalRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct PhysicalRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct WebViewBoundsResult {
+    pub bounds: WebViewBounds,
+    pub logical: LogicalRect,
+    pub physical: PhysicalRect,
 }
 
 #[repr(C)]
@@ -313,7 +340,10 @@ native! {
     create_window: unsafe extern "system" fn(u32, *const WindowOptions, *const WindowFeatures) -> u32;
     create_webview: unsafe extern "system" fn(*const c_char, *const WebviewSettings) -> u32;
     add_webview: unsafe extern "system" fn(u32, *const c_char, *const WebviewSettings, *const WebViewBounds) -> u32;
+    add_webview_to_window: unsafe extern "system" fn(u32, u32, *const WebViewBounds) -> u64;
     set_webview_bounds: unsafe extern "system" fn(u32, *const WebViewBounds) -> u64;
+    get_webview_bounds: unsafe extern "system" fn(u32, *mut WebViewBoundsResult) -> i32;
+    free_webview_bounds_result: unsafe extern "system" fn(*mut WebViewBoundsResult);
     reload_webview: unsafe extern "system" fn(u32) -> u64;
     execute_webview_script: unsafe extern "system" fn(u32, *const c_char) -> u64;
     set_webview_visible: unsafe extern "system" fn(u32, i32) -> u64;
@@ -325,6 +355,14 @@ native! {
     free_webview_id_array: unsafe extern "system" fn(*mut WebViewIdArray);
     get_webview_state: unsafe extern "system" fn(u32, *mut ObjectState) -> i32;
     get_window_state: unsafe extern "system" fn(u32, *mut ObjectState) -> i32;
+    get_window_bounds: unsafe extern "system" fn(u32, *mut c_char, i32) -> i32;
+    get_window_count: unsafe extern "system" fn() -> u32;
+    get_window_theme: unsafe extern "system" fn(u32) -> i32;
+    is_window_maximized: unsafe extern "system" fn(u32) -> i32;
+    is_window_minimized: unsafe extern "system" fn(u32) -> i32;
+    is_window_visible: unsafe extern "system" fn(u32) -> i32;
+    is_window_focused: unsafe extern "system" fn(u32) -> i32;
+    is_window_fullscreen: unsafe extern "system" fn(u32) -> i32;
     get_request_result: unsafe extern "system" fn(u64, *mut RequestResult) -> i32;
     free_request_result: unsafe extern "system" fn(*mut RequestResult);
     release_request: unsafe extern "system" fn(u64) -> i32;

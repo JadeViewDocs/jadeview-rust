@@ -16,8 +16,9 @@ mod system;
 mod tray;
 
 pub use app::{
-    Backdrop, Context, JadeUIApp, ObjectState, Request, SplashOptions, Theme, TitleBar, WebView,
-    Window, WindowFeatures, WindowHandle, WebViewSettings,
+    Backdrop, Context, JadeUIApp, LogicalBounds, ObjectState, PhysicalBounds, Request,
+    SplashOptions, Theme, TitleBar, WebView, WebViewBounds, WebViewSettings, Window, WindowFeatures,
+    WindowHandle,
 };
 pub use clipboard::Clipboard;
 pub use event::{

@@ -17,7 +17,7 @@ fn main() -> jadeview::Result<()> {
 
 需要 Windows、Rust 1.85 或更新版本、MSVC Build Tools 和 Windows SDK。运行应用还需要 WebView2 Runtime。
 
-首次在 crates.io 发行后，可安装命令行工具：
+如需命令行工具，可从 crates.io 安装：
 
 ```powershell
 cargo install jadeview --locked --config 'build.rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/MANIFEST:EMBED"]'
@@ -30,7 +30,7 @@ cargo run
 
 ```toml
 [dependencies]
-jadeview = "0.1.0"
+jadeview = "0.2"
 ```
 
 并在应用项目的 `.cargo/config.toml` 启用静态 MSVC CRT：
@@ -93,9 +93,62 @@ let displays = System::displays()?;
 
 `Menu`、`Notification`、`Storage`、`System`、`Clipboard` 和 `Tray` 与 Python SDK 一样是全局静态对象。菜单模板使用 JSON，字段与 Python 版一致：`id`、`label`、`type`、`children`、`checked`、`disabled`、`danger`、`accelerator`、`icon_path`、`icon_codepoint` 和 `role`。
 
-`Context` 与 `WindowHandle` 保留为底层逃生通道；大多数应用只需要 `JadeUIApp`、`Window` 和上面的全局对象。
+`app.context()?` 可取得当前应用的 `Context`，用于先创建视图再挂载等操作；单窗口应用可直接使用 `Window`。
 
 前端通过 JadeView Web SDK 的 `jade.invoke("app", data)` 调用 Rust，通过 `jade.on("app.message", callback)` 接收推送。宿主回调只接受当前应用创建的 WebView 及其配置的来源。请为需要 IPC 的窗口使用自己控制的页面。
+
+## 在窗口里放两个视图
+
+常用的一步写法是 `window.add_webview(url, &settings, bounds)`。
+如果要先拿到视图再决定何时挂载，用 `Context::create_webview` 返回
+的原始句柄（也可以克隆它），然后调用 `window.attach_webview(&view, bounds)`。
+布局参数 `None` 用默认布局；显式布局为 `[x, y, width, height]`。
+
+```rust
+use jadeview::{Error, JadeUIApp, WebViewSettings, Window};
+use std::time::Duration;
+
+fn main() -> jadeview::Result<()> {
+    let app = JadeUIApp::new("view-layout").initialize()?;
+    let context = app.context()?;
+    let window = Window::new("双视图").with_webview(false).show()?;
+    let timeout = Duration::from_secs(10);
+    if !window.wait_ready(timeout)?.is_ready() {
+        return Err(Error::message("窗口创建失败"));
+    }
+
+    let settings = WebViewSettings::default();
+    let left = window.add_webview(
+        "about:blank", &settings, Some(["0", "0", "50%", "100%"]),
+    )?;
+    if !left.wait_ready(timeout)?.is_ready() {
+        return Err(Error::message("左侧视图创建失败"));
+    }
+    window.set_default_webview(&left)?;
+
+    let right = context.create_webview("about:blank", &settings)?;
+    window.attach_webview(&right, Some(["50%", "0", "50%", "100%"]))?
+        .wait()?;
+    println!("{:?}", right.bounds()?.physical);
+    app.run()
+}
+```
+
+运行 `cargo run --example webview_layout` 可查看完整示例。
+挂载成功后仍然使用同一个视图句柄；关窗时其已挂载视图由运行时销毁。
+不再使用尚未挂载的视图时，可调用 `view.destroy()`。挂载失败先查视图状态，
+仍是未挂载的已配置视图才重试，已失败或销毁则重新创建。只在应用代码或后台
+线程等待请求，不要阻塞原生界面回调；挂载成功不等于网页已加载完。
+
+**从 0.1.x 迁移：**旧的 `attach_webview(url, &settings, bounds)` 改用
+`add_webview(url, &settings, bounds)`；若需要设为默认视图，等视图就绪后调用
+`set_default_webview(&view)`。如果直接使用 `WindowHandle`，原来的布局数组传作
+`Some([...])`。纯窗口不再要求配置前端目录，也不会因此放开外部页面的 IPC。
+
+用 `window.bounds()` 查询窗口的物理像素坐标和大小，使用
+`is_visible()`、`is_focused()`、`is_minimized()`、
+`is_maximized()`、`is_fullscreen()` 和 `effective_theme()`
+查询状态；`view.bounds()` 会同时返回布局表达式、逻辑坐标和物理坐标。
 
 ## 静态库与修订号
 
